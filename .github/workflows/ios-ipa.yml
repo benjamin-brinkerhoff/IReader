@@ -1,0 +1,161 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: 'Xcode build configuration'
+        required: false
+        default: 'Release'
+        type: choice
+        options:
+          - Release
+          - Debug
+  push:
+    branches:
+      - ios-ipa-build
+      - master
+    paths:
+      - 'iosApp/**'
+      - 'presentation/**'
+      - 'domain/**'
+      - 'domain-models/**'
+      - 'domain-plugins/**'
+      - 'data/**'
+      - 'core-icons/**'
+      - 'core-ui/**'
+      - 'core-utils/**'
+      - 'feature/**'
+      - 'i18n/**'
+      - 'source-api/**'
+      - 'plugin-api/**'
+      - 'build-logic/**'
+      - 'gradle/**'
+      - '.github/workflows/ios-ipa.yml'
+    tags:
+      - 'v*'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-unsigned-ipa:
+    name: Build Unsigned iOS IPA
+    runs-on: macos-15
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Java 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+
+      - name: Setup CI Gradle properties
+        run: ./.github/scripts/SetupClUnix.sh
+
+      - name: Read version and Xcode info
+        id: meta
+        run: |
+          set -euo pipefail
+          VERSION_NAME=$(sed -nE 's/.*const val versionName = "([^"]+)".*/\1/p' build-logic/src/main/kotlin/ProjectConfig.kt)
+          VERSION_CODE=$(sed -nE 's/.*const val versionCode = ([0-9]+).*/\1/p' build-logic/src/main/kotlin/ProjectConfig.kt)
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "Version: ${VERSION_NAME} (${VERSION_CODE})"
+          xcodebuild -version
+          sysctl -n hw.memsize | awk '{printf "RAM: %.1f GB\n", $1/1024/1024/1024}'
+
+      - name: Build unsigned iOS app (iosArm64)
+        env:
+          CI: "true"
+          GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx6144m -XX:+UseG1GC -XX:MaxMetaspaceSize=1g"
+          CONFIG: ${{ inputs.configuration || 'Release' }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          # Let Xcode run :presentation:embedAndSignAppleFrameworkForXcode so both
+          # presentation.framework and Compose Multiplatform resources are bundled.
+          xcodebuild build \
+            -project iosApp/iosApp.xcodeproj \
+            -scheme iosApp \
+            -configuration "$CONFIG" \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            MARKETING_VERSION="$VERSION_NAME" \
+            CURRENT_PROJECT_VERSION="$VERSION_CODE" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            EXPANDED_CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            2>&1 | tee build/xcodebuild.log
+
+      - name: Package unsigned IPA
+        id: package
+        env:
+          CONFIG: ${{ inputs.configuration || 'Release' }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find "build/DerivedData/Build/Products/${CONFIG}-iphoneos" -maxdepth 1 -name "*.app" -type d | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::Could not find built .app bundle under build/DerivedData/Build/Products/${CONFIG}-iphoneos"
+            exit 1
+          fi
+          echo "Found app bundle: $APP_PATH"
+          echo "=== App bundle contents ==="
+          find "$APP_PATH" -maxdepth 3 | sort
+
+          rm -rf build/Payload build/*.ipa build/*.sha256
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+
+          IPA_NAME="IReader-${VERSION_NAME}-${CONFIG}-ios-unsigned.ipa"
+          (cd build && zip -r -y "$IPA_NAME" Payload && shasum -a 256 "$IPA_NAME" > "${IPA_NAME}.sha256")
+
+          ls -lh "build/${IPA_NAME}"
+          cat "build/${IPA_NAME}.sha256"
+          echo "ipa_name=${IPA_NAME}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### IReader iOS Unsigned IPA"
+            echo "- **Version:** \`${VERSION_NAME}\` (${{ steps.meta.outputs.version_code }})"
+            echo "- **Configuration:** \`${CONFIG}\`"
+            echo "- **File:** \`${IPA_NAME}\`"
+            echo "- **Size:** $(du -h "build/${IPA_NAME}" | cut -f1)"
+            echo "- **SHA-256:** \`$(awk '{print $1}' "build/${IPA_NAME}.sha256")\`"
+            echo ""
+            echo "Sideload with AltStore, SideStore, Sideloadly, or TrollStore."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.package.outputs.ipa_name }}
+          path: |
+            build/*.ipa
+            build/*.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload xcodebuild log on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-xcodebuild-log
+          path: build/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7
