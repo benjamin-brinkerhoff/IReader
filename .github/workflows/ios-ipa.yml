@@ -6,11 +6,11 @@ on:
       configuration:
         description: 'Xcode build configuration'
         required: false
-        default: 'Release'
+        default: 'Debug'
         type: choice
         options:
-          - Release
           - Debug
+          - Release
   push:
     branches:
       - ios-ipa-build
@@ -62,7 +62,10 @@ jobs:
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
 
       - name: Setup CI Gradle properties
-        run: ./.github/scripts/SetupClUnix.sh
+        run: |
+          ./.github/scripts/SetupClUnix.sh
+          # Give Kotlin/Native's LLVM process more native RAM headroom on 14 GB runners
+          sed -i '' 's/-Xmx5120m/-Xmx4096m/g' "$HOME/.gradle/gradle.properties" gradle.properties
 
       - name: Read version and Xcode info
         id: meta
@@ -79,13 +82,26 @@ jobs:
       - name: Build unsigned iOS app (iosArm64)
         env:
           CI: "true"
-          GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx6144m -XX:+UseG1GC -XX:MaxMetaspaceSize=1g"
-          CONFIG: ${{ inputs.configuration || 'Release' }}
+          GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4096m -XX:+UseG1GC -XX:MaxMetaspaceSize=768m"
+          CONFIG: ${{ inputs.configuration || 'Debug' }}
           VERSION_NAME: ${{ steps.meta.outputs.version_name }}
           VERSION_CODE: ${{ steps.meta.outputs.version_code }}
         run: |
           set -euo pipefail
           mkdir -p build
+
+          # Print a lightweight process/memory heartbeat every 60s during silent K/N linking
+          (
+            start=$(date +%s)
+            while sleep 60; do
+              elapsed=$(( $(date +%s) - start ))
+              echo "[heartbeat ${elapsed}s] $(sysctl vm.swapusage | tr -s ' ')"
+              ps -axo pid,pcpu,pmem,rss,comm | grep -E "java|clang|swift|ld|xcodebuild|konan" | head -n 8 || true
+            done
+          ) &
+          HB_PID=$!
+          trap 'pkill -P "$HB_PID" 2>/dev/null || true; kill "$HB_PID" 2>/dev/null || true' EXIT
+
           # Let Xcode run :presentation:embedAndSignAppleFrameworkForXcode so both
           # presentation.framework and Compose Multiplatform resources are bundled.
           xcodebuild build \
@@ -106,7 +122,7 @@ jobs:
       - name: Package unsigned IPA
         id: package
         env:
-          CONFIG: ${{ inputs.configuration || 'Release' }}
+          CONFIG: ${{ inputs.configuration || 'Debug' }}
           VERSION_NAME: ${{ steps.meta.outputs.version_name }}
         run: |
           set -euo pipefail
