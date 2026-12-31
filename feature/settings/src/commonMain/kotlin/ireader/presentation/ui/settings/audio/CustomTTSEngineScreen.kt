@@ -17,7 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ireader.domain.http.DomainHttpClient
-import org.koin.core.context.GlobalContext
 import ireader.domain.services.tts_service.*
 import ireader.presentation.ui.component.IScaffold
 import kotlinx.coroutines.launch
