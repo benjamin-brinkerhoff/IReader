@@ -165,11 +165,7 @@ fun IScaffold(
                     shrinkTowards = Alignment.Bottom
                 )
             ) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
-                    tonalElevation = 3.dp,
-                    shadowElevation = 6.dp
-                ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
                     bottomBar()
                 }
             }

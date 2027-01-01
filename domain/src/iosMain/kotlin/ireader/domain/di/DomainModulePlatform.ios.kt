@@ -128,6 +128,15 @@ actual val DomainModule: Module = module {
         ireader.domain.storage.IosStorageManager().also { it.initializeDirectories() }
     }
     single<ireader.domain.storage.CacheManager> { ireader.domain.storage.IosCacheManager() }
+    single<ireader.domain.usecases.files.GetSimpleStorage> {
+        ireader.domain.usecases.files.IosGetSimpleStorage(get(), get())
+    }
+    single<ireader.domain.usecases.file.FileSaver> {
+        ireader.domain.usecases.file.IosFileSaver()
+    }
+    single<ireader.domain.services.download.NetworkStateProvider> {
+        ireader.domain.services.download.IosNetworkStateProvider()
+    }
     
     // EPUB
     // EpubCreator uses KoinComponent to inject HttpClient and ChapterRepository automatically

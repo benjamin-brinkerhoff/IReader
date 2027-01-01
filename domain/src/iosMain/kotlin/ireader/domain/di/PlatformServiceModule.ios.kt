@@ -6,9 +6,11 @@ import ireader.domain.services.platform.HapticService
 import ireader.domain.services.platform.IosClipboardService
 import ireader.domain.services.platform.IosFileSystemService
 import ireader.domain.services.platform.IosNetworkService
+import ireader.domain.services.platform.IosPlatformCapabilities
 import ireader.domain.services.platform.IosShareService
 import ireader.domain.services.platform.IosSystemInteractionService
 import ireader.domain.services.platform.NetworkService
+import ireader.domain.services.platform.PlatformCapabilities
 import ireader.domain.services.platform.ShareService
 import ireader.domain.services.platform.SystemInteractionService
 import ireader.domain.services.tts_service.v2.TTSV2ServiceStarter
@@ -26,4 +28,5 @@ actual val platformServiceModule: Module = module {
     single<HapticService> { NoOpHapticService() }
     single<NetworkService> { IosNetworkService() }
     single<SystemInteractionService> { IosSystemInteractionService() }
+    single<PlatformCapabilities> { IosPlatformCapabilities() }
 }
