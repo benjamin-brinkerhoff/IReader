@@ -7,7 +7,7 @@ import kotlinx.serialization.json.Json
  * CommonJS + LNReader v3.0.0 runtime shim for JavaScriptCore (and unit tests).
  *
  * Unlike IReader's Kotlin/JS bundle format ([JsRuntimeHost]), LNReader plugins are
- * CommonJS modules (`exports.default`) that call `require(...)` for `@libs/*`,
+ * CommonJS modules (`exports.default`) that call `require(...)` for `@libs/` helpers,
  * `cheerio`, `htmlparser2`, `dayjs`, `urlencode`, and `qs`, and expose async
  * methods `popularNovels`, `searchNovels`, `parseNovel`, `parsePage`, and `parseChapter`.
  *
