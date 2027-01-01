@@ -39,40 +39,32 @@ class JsSourceWrapper(
     
     override suspend fun getMangaList(sort: Listing?, page: Int): MangasPageInfo {
         return withContext(Dispatchers.Default) {
-            try {
-                val resultJson = loader.jsSearch(sourceId, "", page)
-                json.decodeFromString<MangasPageInfo>(resultJson)
-            } catch (e: Exception) {
-                ireader.core.log.Log.debug { "[JsSourceWrapper] getMangaList error: ${e.message}" }
-                MangasPageInfo.empty()
-            }
+            val showLatest = sort?.name.equals("Latest", ignoreCase = true)
+            val resultJson = loader.jsSearch(sourceId, "", page, showLatest = showLatest)
+            throwIfJsError(resultJson)
+            json.decodeFromString<MangasPageInfo>(resultJson)
         }
     }
     
     override suspend fun getMangaList(filters: FilterList, page: Int): MangasPageInfo {
         return withContext(Dispatchers.Default) {
-            try {
-                // Extract query from filters
-                val query = filters.filterIsInstance<Filter.Title>()
-                    .firstOrNull()?.value ?: ""
-                
-                val resultJson = loader.jsSearch(sourceId, query, page)
-                json.decodeFromString<MangasPageInfo>(resultJson)
-            } catch (e: Exception) {
-                ireader.core.log.Log.debug { "[JsSourceWrapper] getMangaList(filters) error: ${e.message}" }
-                MangasPageInfo.empty()
-            }
+            val query = filters.filterIsInstance<Filter.Title>()
+                .firstOrNull()?.value ?: ""
+            val resultJson = loader.jsSearch(sourceId, query, page, showLatest = false)
+            throwIfJsError(resultJson)
+            json.decodeFromString<MangasPageInfo>(resultJson)
         }
     }
     
     override suspend fun getMangaDetails(manga: MangaInfo, commands: List<Command<*>>): MangaInfo {
         return withContext(Dispatchers.Default) {
+            val bookJson = json.encodeToString(MangaInfo.serializer(), manga)
+            val resultJson = loader.jsGetDetails(sourceId, bookJson)
+            throwIfJsError(resultJson)
             try {
-                val bookJson = json.encodeToString(MangaInfo.serializer(), manga)
-                val resultJson = loader.jsGetDetails(sourceId, bookJson)
                 json.decodeFromString<MangaInfo>(resultJson)
             } catch (e: Exception) {
-                ireader.core.log.Log.debug { "[JsSourceWrapper] getMangaDetails error: ${e.message}" }
+                ireader.core.log.Log.debug { "[JsSourceWrapper] getMangaDetails decode error: ${e.message}" }
                 manga
             }
         }
@@ -80,27 +72,25 @@ class JsSourceWrapper(
     
     override suspend fun getChapterList(manga: MangaInfo, commands: List<Command<*>>): List<ChapterInfo> {
         return withContext(Dispatchers.Default) {
-            try {
-                val bookJson = json.encodeToString(MangaInfo.serializer(), manga)
-                val resultJson = loader.jsGetChapters(sourceId, bookJson)
-                json.decodeFromString<List<ChapterInfo>>(resultJson)
-            } catch (e: Exception) {
-                ireader.core.log.Log.debug { "[JsSourceWrapper] getChapterList error: ${e.message}" }
-                emptyList()
-            }
+            val bookJson = json.encodeToString(MangaInfo.serializer(), manga)
+            val resultJson = loader.jsGetChapters(sourceId, bookJson)
+            throwIfJsError(resultJson)
+            json.decodeFromString<List<ChapterInfo>>(resultJson)
         }
     }
     
     override suspend fun getPageList(chapter: ChapterInfo, commands: List<Command<*>>): List<Page> {
         return withContext(Dispatchers.Default) {
-            try {
-                val chapterJson = json.encodeToString(ChapterInfo.serializer(), chapter)
-                val resultJson = loader.jsGetContent(sourceId, chapterJson)
-                json.decodeFromString<List<Page>>(resultJson)
-            } catch (e: Exception) {
-                ireader.core.log.Log.debug { "[JsSourceWrapper] getPageList error: ${e.message}" }
-                emptyList()
-            }
+            val chapterJson = json.encodeToString(ChapterInfo.serializer(), chapter)
+            val resultJson = loader.jsGetContent(sourceId, chapterJson)
+            throwIfJsError(resultJson)
+            json.decodeFromString<List<Page>>(resultJson)
+        }
+    }
+
+    private fun throwIfJsError(resultJson: String) {
+        ireader.data.catalog.js.JsRuntimeHost.extractError(resultJson)?.let { message ->
+            throw RuntimeException(message)
         }
     }
     

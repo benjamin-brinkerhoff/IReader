@@ -287,8 +287,8 @@ private class WebViewNavigationDelegate(
             // Wait for selector to appear
             waitForSelector(webView, selector)
         } else {
-            // No selector, get HTML immediately
-            getHtmlAndComplete(webView)
+            // Give Cloudflare JS challenges time to auto-resolve before capturing HTML.
+            waitForChallengeOrComplete(webView)
         }
     }
 
@@ -349,6 +349,41 @@ private class WebViewNavigationDelegate(
         check()
     }
     
+    private fun waitForChallengeOrComplete(webView: WKWebView) {
+        val checkScript = """
+            (function() {
+                var t = (document.title || '').toLowerCase();
+                var h = (document.documentElement ? document.documentElement.innerHTML : '').toLowerCase();
+                return t.indexOf('just a moment') !== -1 ||
+                    t.indexOf('attention required') !== -1 ||
+                    h.indexOf('_cf_chl_opt') !== -1 ||
+                    h.indexOf('cf-browser-verification') !== -1;
+            })()
+        """.trimIndent()
+
+        var attempts = 0
+        val maxAttempts = (timeout / 500L).toInt().coerceAtLeast(1)
+
+        fun check() {
+            if (isComplete) return
+            webView.evaluateJavaScript(checkScript) { result, error ->
+                if (isComplete) return@evaluateJavaScript
+                val isChallenge = (result as? Boolean) ?: (error != null)
+                if (!isChallenge || attempts >= maxAttempts) {
+                    getHtmlAndComplete(webView)
+                } else {
+                    attempts++
+                    MainScope().launch {
+                        delay(500)
+                        check()
+                    }
+                }
+            }
+        }
+
+        check()
+    }
+
     private fun getHtmlAndComplete(webView: WKWebView) {
         if (isComplete) return
         

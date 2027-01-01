@@ -27,4 +27,5 @@ internal data class InstalledJsSourceMeta(
     val nsfw: Boolean,
     val fileName: String,
     val initFunction: String = "",
+    val repositoryType: String = "",
 )

@@ -19,6 +19,7 @@ object JsRuntimeHost {
         globalThis.__timerQueue = [];
         globalThis.__timerSeq = 0;
         globalThis.__ireaderResult = undefined;
+        globalThis.__ireaderLastError = null;
 
         globalThis.setTimeout = function(fn, delay) {
             var args = Array.prototype.slice.call(arguments, 2);
@@ -207,6 +208,7 @@ object JsRuntimeHost {
         return """
             (function() {
                 var fallback = $fallbackJs;
+                globalThis.__ireaderLastError = null;
                 function store(value) {
                     if (typeof value === 'string') globalThis.__ireaderResult = value;
                     else {
@@ -214,14 +216,19 @@ object JsRuntimeHost {
                         catch (e) { globalThis.__ireaderResult = fallback; }
                     }
                 }
+                function recordError(err) {
+                    var msg = (err && err.message) ? String(err.message) : String(err || 'Unknown JS error');
+                    globalThis.__ireaderLastError = msg;
+                }
                 try {
                     var pending = $expression;
                     if (pending && typeof pending.then === 'function') {
-                        pending.then(store, function() { store(fallback); });
+                        pending.then(store, function(err) { recordError(err); store(fallback); });
                     } else {
                         store(pending == null ? fallback : pending);
                     }
                 } catch (e) {
+                    recordError(e);
                     store(fallback);
                 }
             })();
@@ -247,6 +254,71 @@ object JsRuntimeHost {
     fun resetResult(): String = "globalThis.__ireaderResult = undefined;"
 
     fun readResult(): String = "globalThis.__ireaderResult"
+
+    fun resetError(): String = "globalThis.__ireaderLastError = null;"
+
+    fun readError(): String = "globalThis.__ireaderLastError"
+
+    fun errorSentinel(message: String): String =
+        json.encodeToString(JsErrorEnvelope(message.ifBlank { "Unknown JS source error" }))
+
+    fun extractError(raw: String): String? {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith('{') || !trimmed.contains("__ireaderError")) return null
+        return try {
+            json.decodeFromString<JsErrorEnvelope>(trimmed).__ireaderError.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun isEmptyPayload(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed == "[]" || trimmed == "{}" || trimmed == "null" || trimmed == "undefined") {
+            return true
+        }
+        return try {
+            val normalized = trimmed.replace(Regex("""\s+"""), "")
+            normalized.startsWith("{\"mangas\":[],") || normalized == "{\"mangas\":[]}"
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun isCloudflareChallenge(status: Int, headers: Map<String, String>, body: String): Boolean {
+        val mitigated = headers.entries.any { (k, v) ->
+            k.equals("cf-mitigated", ignoreCase = true) && v.contains("challenge", ignoreCase = true)
+        }
+        if (mitigated) return true
+        if (status !in listOf(403, 503)) return false
+        val lower = body.lowercase()
+        return lower.contains("just a moment...") ||
+            lower.contains("attention required! | cloudflare") ||
+            lower.contains("challenges.cloudflare.com") ||
+            lower.contains("_cf_chl_opt") ||
+            lower.contains("cf-browser-verification") ||
+            lower.contains("cf-challenge")
+    }
+
+    /**
+     * WKWebView renders raw JSON/text endpoints inside `<html>...<pre>{...}</pre>...</html>`.
+     * Unwrap `<pre>` and decode common HTML entities so callers receive the original payload.
+     */
+    fun unwrapWebViewBody(rawHtml: String): String {
+        val match = Regex("""<pre[^>]*>([\s\S]*?)</pre>""", RegexOption.IGNORE_CASE).find(rawHtml)
+            ?: return rawHtml
+        val inner = match.groupValues[1]
+        val trimmed = inner.trim()
+        if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return rawHtml
+        return trimmed
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&#39;", "'")
+            .replace("&#x27;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
+    }
 
     fun drainTimers(): String = "if (typeof globalThis.__drainTimers === 'function') globalThis.__drainTimers();"
 
@@ -376,4 +448,9 @@ data class JsFetchRequest(
     val method: String = "GET",
     val body: String = "",
     val headers: Map<String, String> = emptyMap(),
+)
+
+@Serializable
+private data class JsErrorEnvelope(
+    val __ireaderError: String = "",
 )

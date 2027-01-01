@@ -76,6 +76,7 @@ class IosCatalogInstaller(
                     nsfw = catalog.nsfw,
                     fileName = fileName,
                     initFunction = download.initFunction,
+                    repositoryType = catalog.repositoryType,
                 )
             )
             fileSystem.write(metadataFilePath) {
