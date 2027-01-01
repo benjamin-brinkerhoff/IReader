@@ -4,7 +4,6 @@ import ireader.domain.models.common.Uri
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import okio.Source
-import okio.buffer
 
 /**
  * iOS implementation of [FileSaver] backed by Okio's [FileSystem.SYSTEM].
@@ -16,8 +15,8 @@ class IosFileSaver : FileSaver {
     override fun save(uri: Uri, byteArray: ByteArray) {
         val path = uri.path.toPath()
         path.parent?.let { fileSystem.createDirectories(it) }
-        fileSystem.sink(path).buffer().use { sink ->
-            sink.write(byteArray)
+        fileSystem.write(path) {
+            write(byteArray)
         }
     }
 
@@ -25,9 +24,8 @@ class IosFileSaver : FileSaver {
         fileSystem.exists(uri.path.toPath())
 
     override fun read(uri: Uri): ByteArray {
-        val path = uri.path.toPath()
-        return fileSystem.source(path).buffer().use { source ->
-            source.readByteArray()
+        return fileSystem.read(uri.path.toPath()) {
+            readByteArray()
         }
     }
 
