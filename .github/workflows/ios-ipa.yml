@@ -60,12 +60,26 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+        with:
+          cache-read-only: false
+
+      - name: Cache Kotlin/Native toolchain and caches
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/kotlinx.versions.toml', 'gradle/libs.versions.toml', 'gradle/compose.versions.toml') }}
+          restore-keys: |
+            konan-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Setup CI Gradle properties
         run: |
           ./.github/scripts/SetupClUnix.sh
-          # Give Kotlin/Native's LLVM process more native RAM headroom on 14 GB runners
-          sed -i '' 's/-Xmx5120m/-Xmx4096m/g' "$HOME/.gradle/gradle.properties" gradle.properties
+          # Tune for 14 GB / 3-vCPU macos-15: leave native RAM headroom for LLVM while allowing parallel compilation
+          sed -i '' \
+            -e 's/-Xmx5120m/-Xmx4096m/g' \
+            -e 's/org\.gradle\.parallel=false/org.gradle.parallel=true/g' \
+            -e 's/org\.gradle\.workers\.max=2/org.gradle.workers.max=3/g' \
+            "$HOME/.gradle/gradle.properties" gradle.properties
 
       - name: Read version and Xcode info
         id: meta
